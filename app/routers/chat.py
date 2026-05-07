@@ -3,6 +3,8 @@ Unified chat endpoint — powered by LangGraph.
 Replaces /hr/chat for conversational interactions.
 Structured action endpoints (/hr/leave/apply etc.) remain unchanged.
 """
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from pydantic import BaseModel
@@ -12,6 +14,7 @@ from app.middleware.auth import get_current_user
 from app.models import User
 from app.agents.graph import invoke_graph
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/chat", tags=["Unified Chat (LangGraph)"])
 
 
@@ -65,8 +68,6 @@ def chat(
         )
     except Exception as e:
         # Log the error and return a generic message
-        import logging
-        logger = logging.getLogger(__name__)
         logger.error(f"Chat endpoint error for user {current_user.employee_id}: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

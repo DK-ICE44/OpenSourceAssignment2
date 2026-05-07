@@ -14,11 +14,26 @@ Tools exposed:
 """
 import logging
 import sys
+import uuid
 from typing import Optional
+
 from fastmcp import FastMCP
+from sqlalchemy import func
 from starlette.responses import JSONResponse
 
 from app.database import SessionLocal
+from app.models import (
+    LeaveRequest,
+    User,
+    LeaveStatusEnum,
+    ITTicket,
+    TicketStatusEnum,
+    AssetRequest,
+    AssetStatusEnum,
+)
+from app.tools.leave_tools import apply_leave, get_leave_balance, approve_leave
+from app.tools.ticket_tools import create_ticket
+from app.agents.rag_agent import answer_policy_question
 
 
 logger = logging.getLogger(__name__)
@@ -62,8 +77,7 @@ def apply_leave(
     """
     db = SessionLocal()
     try:
-        from app.tools.leave_tools import apply_leave as _apply
-        return _apply(employee_id, leave_type, start_date, end_date, reason, db)
+        return apply_leave(employee_id, leave_type, start_date, end_date, reason, db)
     except Exception as e:
         return {"error": str(e)}
     finally:
@@ -84,8 +98,7 @@ def get_leave_balance(employee_id: int, year: int = 2026) -> dict:
     """
     db = SessionLocal()
     try:
-        from app.tools.leave_tools import get_leave_balance as _get_balance
-        return _get_balance(employee_id, year, db)
+        return get_leave_balance(employee_id, year, db)
     except Exception as e:
         return {"error": str(e)}
     finally:
@@ -105,7 +118,6 @@ def get_leave_requests(employee_id: int) -> list:
     """
     db = SessionLocal()
     try:
-        from app.models import LeaveRequest
         requests = db.query(LeaveRequest).filter(
             LeaveRequest.employee_id == employee_id
         ).order_by(LeaveRequest.created_at.desc()).all()
@@ -150,8 +162,7 @@ def approve_leave_request(
     """
     db = SessionLocal()
     try:
-        from app.tools.leave_tools import approve_leave as _approve
-        return _approve(request_id, approver_id, action, notes, db)
+        return approve_leave(request_id, approver_id, action, notes, db)
     except Exception as e:
         return {"error": str(e)}
     finally:
@@ -171,7 +182,6 @@ def answer_hr_policy(question: str, user_role: str = "employee") -> dict:
         dict with answer, sources (page references), and retrieved_chunks count
     """
     try:
-        from app.agents.rag_agent import answer_policy_question
         return answer_policy_question(question, user_role)
     except Exception as e:
         return {"error": str(e), "answer": "", "sources": []}
@@ -190,7 +200,6 @@ def get_pending_approvals(manager_id: int) -> list:
     """
     db = SessionLocal()
     try:
-        from app.models import LeaveRequest, User, LeaveStatusEnum
         reports = db.query(User).filter(User.manager_id == manager_id).all()
         report_ids = [r.id for r in reports]
 
@@ -241,8 +250,7 @@ def create_it_ticket(
     """
     db = SessionLocal()
     try:
-        from app.tools.ticket_tools import create_ticket as _create
-        return _create(requester_id, issue_type, description, db)
+        return create_ticket(requester_id, issue_type, description, db)
     except Exception as e:
         return {"error": str(e), "ticket_created": False}
     finally:
@@ -262,7 +270,6 @@ def get_ticket_status(ticket_id: str) -> dict:
     """
     db = SessionLocal()
     try:
-        from app.models import ITTicket, User
         ticket = db.query(ITTicket).filter(
             ITTicket.ticket_id == ticket_id
         ).first()
@@ -300,7 +307,6 @@ def get_all_tickets(status_filter: Optional[str] = None) -> list:
     """
     db = SessionLocal()
     try:
-        from app.models import ITTicket, User, TicketStatusEnum
         query = db.query(ITTicket)
         if status_filter:
             query = query.filter(
@@ -348,7 +354,6 @@ def update_ticket_status(
     """
     db = SessionLocal()
     try:
-        from app.models import ITTicket, TicketStatusEnum
         ticket = db.query(ITTicket).filter(
             ITTicket.ticket_id == ticket_id
         ).first()
@@ -392,8 +397,6 @@ def request_asset(
     """
     db = SessionLocal()
     try:
-        import uuid
-        from app.models import AssetRequest, AssetStatusEnum
         req_id = f"AST{uuid.uuid4().hex[:8].upper()}"
         asset = AssetRequest(
             request_id=req_id,
@@ -437,7 +440,6 @@ def approve_asset_request(
     """
     db = SessionLocal()
     try:
-        from app.models import AssetRequest, AssetStatusEnum
         asset = db.query(AssetRequest).filter(
             AssetRequest.request_id == request_id
         ).first()
@@ -483,7 +485,6 @@ def get_asset_requests(requester_id: Optional[int] = None) -> list:
     """
     db = SessionLocal()
     try:
-        from app.models import AssetRequest, User
         query = db.query(AssetRequest)
         if requester_id:
             query = query.filter(AssetRequest.requester_id == requester_id)
@@ -517,9 +518,6 @@ def inventory_status() -> dict:
     """
     db = SessionLocal()
     try:
-        from app.models import AssetRequest, AssetStatusEnum, User
-        from sqlalchemy import func
-
         all_requests = db.query(AssetRequest).all()
 
         summary = {

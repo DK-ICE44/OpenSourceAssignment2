@@ -1,14 +1,18 @@
+import logging
+import os
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+
 from app.config import get_settings, configure_langsmith
 from app.database import init_db
 from app.routers import auth, hr, it
 from app.routers.chat import router as chat_router
 from app.middleware.logging_mw import log_request
 from app.routers.admin import router as admin_router
-from fastapi.staticfiles import StaticFiles
-import os
 
+logger = logging.getLogger(__name__)
 settings = get_settings()
 
 app = FastAPI(
@@ -43,15 +47,11 @@ def startup():
     
     # Validate configuration
     if not settings.gemini_api_key:
-        import logging
-        logger = logging.getLogger(__name__)
         logger.warning(
             "GEMINI_API_KEY not configured. Chat features will be limited. "
             "Add GEMINI_API_KEY to .env file. Get it from: https://ai.google.dev"
         )
     if not settings.groq_api_key:
-        import logging
-        logger = logging.getLogger(__name__)
         logger.warning(
             "GROQ_API_KEY not configured. Intent classification will use keyword fallback. "
             "Add GROQ_API_KEY to .env file. Get it from: https://console.groq.com"

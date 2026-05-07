@@ -326,6 +326,10 @@ function boot(){
   document.getElementById('sName').textContent=usr.full_name;
   document.getElementById('sDept').textContent=usr.department||'';
   // Show role-specific nav
+  // Reset first: otherwise role-only buttons can "stick" across logins.
+  document.getElementById('navApprove').classList.add('hidden');
+  document.getElementById('navAllTix').classList.add('hidden');
+  document.getElementById('navStats').classList.add('hidden');
   if(['manager','hr_team','admin'].includes(r)) document.getElementById('navApprove').classList.remove('hidden');
   if(['it_team','admin'].includes(r)) document.getElementById('navAllTix').classList.remove('hidden');
   if(r==='admin') document.getElementById('navStats').classList.remove('hidden');

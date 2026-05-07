@@ -6,7 +6,15 @@ Key improvements:
   - Role-aware responses
 """
 import logging
+import os
+import re
+import sqlite3
+import uuid
+from datetime import date, datetime, timedelta
 from typing import Annotated, TypedDict
+from zoneinfo import ZoneInfo
+
+from fastapi import HTTPException
 from langgraph.graph import StateGraph, START, END
 from langgraph.graph.message import add_messages
 from langgraph.checkpoint.sqlite import SqliteSaver
@@ -15,14 +23,28 @@ from langchain_core.messages import HumanMessage, AIMessage, SystemMessage, Base
 from app.agents.router_agent import classify_intent
 from app.agents.rag_agent import answer_policy_question
 from app.agents.llm_factory import get_llm_with_fallback
+from app.database import SessionLocal
+from app.models import AssetRequest, AssetStatusEnum, User, LeaveRequest, ITTicket, AuditLog, AssetRequest as AssetReqModel
+from app.tools.leave_tools import (
+    apply_leave,
+    get_my_leave_requests,
+    get_leave_balance,
+    get_company_leave_stats,
+    get_pending_approvals,
+    approve_leave,
+)
+from app.tools.ticket_tools import (
+    create_ticket,
+    get_all_open_tickets,
+    get_my_tickets,
+    get_inventory_status,
+)
 
 logger = logging.getLogger(__name__)
 
 # ── Date/Time Helper ────────────────────────────────────────────────────────────
 def _get_current_time_ist():
     """Get current date and time in IST format."""
-    from datetime import datetime
-    from zoneinfo import ZoneInfo
     ist = ZoneInfo('Asia/Kolkata')
     now = datetime.now(ist)
     return now.strftime("%A, %d %B %Y, %I:%M %p IST")
@@ -191,12 +213,9 @@ def _run_leave_form(state: AgentState) -> dict:
             leave_type, start_date, end_date = parts[1].strip(), parts[2].strip(), parts[3].strip()
             reason = parts[4].strip() if len(parts) > 4 else ""
 
-            from app.database import SessionLocal
-            from app.tools.leave_tools import apply_leave as _apply
-            from fastapi import HTTPException
             db = SessionLocal()
             try:
-                r = _apply(state["user_id"], leave_type, start_date, end_date, reason, db)
+                r = apply_leave(state["user_id"], leave_type, start_date, end_date, reason, db)
                 msg = (
                     f"✅ **Leave request submitted!**\n\n"
                     f"| Field | Value |\n|---|---|\n"
@@ -243,11 +262,9 @@ def _run_ticket_form(state: AgentState) -> dict:
         parts = submit_line.split("|", 2)
         if len(parts) == 3:
             issue_type, description = parts[1].strip(), parts[2].strip()
-            from app.database import SessionLocal
-            from app.tools.ticket_tools import create_ticket as _create
             db = SessionLocal()
             try:
-                r = _create(state["user_id"], issue_type, description, db)
+                r = create_ticket(state["user_id"], issue_type, description, db)
                 if r.get("ticket_created"):
                     msg = (
                         f"✅ **IT Ticket created!**\n\n"
@@ -294,9 +311,6 @@ def _run_asset_form(state: AgentState) -> dict:
         parts = submit_line.split("|", 2)
         if len(parts) == 3:
             asset_type, justification = parts[1].strip(), parts[2].strip()
-            from app.database import SessionLocal
-            from app.models import AssetRequest, AssetStatusEnum
-            import uuid
             db = SessionLocal()
             try:
                 req_id = f"AST{uuid.uuid4().hex[:8].upper()}"
@@ -332,9 +346,6 @@ def hr_leave_node(state: AgentState) -> dict:
 
     # For leave_list, leave_balance, leave_status - actually fetch and return data
     if intent in ["leave_list", "leave_balance", "leave_status"]:
-        from app.database import SessionLocal
-        from app.tools.leave_tools import get_my_leave_requests, get_leave_balance
-        from datetime import date
         db = SessionLocal()
         try:
             if intent == "leave_list":
@@ -389,8 +400,6 @@ def hr_leave_node(state: AgentState) -> dict:
 
     # Role-based: HR/Admin can see company stats, others get their own data
     if intent in ["leave_statistics", "pending_approvals"]:
-        from app.database import SessionLocal
-        from app.tools.leave_tools import get_company_leave_stats, get_pending_approvals
         db = SessionLocal()
         try:
             role = state.get("role", "employee")
@@ -450,7 +459,6 @@ def hr_leave_node(state: AgentState) -> dict:
     # Handle actual leave approval/rejection when request_id is provided
     if intent == "leave_approve":
         msg_text = state["messages"][-1].content.lower()
-        import re
         request_id = None
         
         # Try 1: Extract request_id (LV followed by 8 alphanumeric chars)
@@ -492,9 +500,6 @@ Which request is the user referring to? Reply with ONLY the 0-based index (0 for
             # Determine action (approve or reject)
             action = "reject" if any(w in msg_text for w in ["reject", "decline", "deny"]) else "approve"
             
-            from app.database import SessionLocal
-            from app.tools.leave_tools import approve_leave
-            from fastapi import HTTPException
             db = SessionLocal()
             try:
                 result = approve_leave(
@@ -517,8 +522,6 @@ Which request is the user referring to? Reply with ONLY the 0-based index (0 for
                 db.close()
         else:
             # User said approve/reject but didn't specify which request - show pending approvals
-            from app.database import SessionLocal
-            from app.tools.leave_tools import get_pending_approvals
             db = SessionLocal()
             try:
                 role = state.get("role", "employee")
@@ -564,8 +567,6 @@ def it_support_node(state: AgentState) -> dict:
     if intent == "it_asset":
         return _run_asset_form(state)
     if intent == "it_ticket_list":
-        from app.database import SessionLocal
-        from app.tools.ticket_tools import get_all_open_tickets, get_my_tickets
         db = SessionLocal()
         try:
             role = state.get("role", "employee")
@@ -614,8 +615,6 @@ def it_support_node(state: AgentState) -> dict:
             db.close()
 
     if intent == "it_inventory":
-        from app.database import SessionLocal
-        from app.tools.ticket_tools import get_inventory_status
         db = SessionLocal()
         try:
             role = state.get("role", "employee")
@@ -676,6 +675,94 @@ def general_node(state: AgentState) -> dict:
     return {"messages": [AIMessage(content=resp.content)], "response": resp.content, "sources": []}
 
 
+# ── Node: Admin Analytics (system stats, audit logs) ──────────────────────────
+def admin_analytics_node(state: AgentState) -> dict:
+    intent = state.get("intent", "system_overview")
+    role = state.get("role", "employee")
+
+    # Access control mirroring app/routers/admin.py
+    if intent == "system_overview" and role not in ["admin", "hr_team", "it_team"]:
+        msg = "🔒 **Access Denied**\n\nYou need to be an Admin, HR Team, or IT Team member to view system overview statistics."
+        return {"messages": [AIMessage(content=msg)], "response": msg, "sources": []}
+    if intent == "audit_logs" and role != "admin":
+        msg = "🔒 **Access Denied**\n\nOnly system administrators can view detailed audit logs."
+        return {"messages": [AIMessage(content=msg)], "response": msg, "sources": []}
+
+    db = SessionLocal()
+    try:
+        if intent == "system_overview":
+            # Mirror /admin/stats/overview
+            total_users = db.query(User).count()
+            total_leaves = db.query(LeaveRequest).count()
+            total_tickets = db.query(ITTicket).count()
+            total_assets = db.query(AssetReqModel).count()
+            total_logs = db.query(AuditLog).count()
+
+            from app.models import LeaveStatusEnum, TicketStatusEnum, AssetStatusEnum as AssetSEnum
+
+            pending_leaves = db.query(LeaveRequest).filter(
+                LeaveRequest.status == LeaveStatusEnum.pending
+            ).count()
+            open_tickets = db.query(ITTicket).filter(
+                ITTicket.status == TicketStatusEnum.open
+            ).count()
+            pending_assets = db.query(AssetReqModel).filter(
+                AssetReqModel.status.in_([
+                    AssetSEnum.pending_manager,
+                    AssetSEnum.pending_it,
+                ])
+            ).count()
+
+            msg = (
+                "**📈 System Overview**\n\n"
+                f"- 👥 **Users:** {total_users}\n"
+                f"- 📄 **Leave Requests:** {total_leaves} (⏳ Pending: {pending_leaves})\n"
+                f"- 🎫 **IT Tickets:** {total_tickets} (🟠 Open: {open_tickets})\n"
+                f"- 💻 **Asset Requests:** {total_assets} (⏳ Pending: {pending_assets})\n"
+                f"- 📚 **Audit Log Entries:** {total_logs}\n"
+            )
+            return {"messages": [AIMessage(content=msg)], "response": msg, "sources": []}
+
+        if intent == "audit_logs":
+            # Mirror /admin/audit-logs (summarised for chat)
+            logs = (
+                db.query(AuditLog)
+                .order_by(AuditLog.timestamp.desc())
+                .limit(20)
+                .all()
+            )
+            if not logs:
+                msg = "📚 There are no audit log entries yet."
+            else:
+                msg = "**📋 Recent Audit Logs (latest 20)**\n\n"
+                for log in logs:
+                    msg += (
+                        f"- `{log.timestamp}` · {log.endpoint} · "
+                        f"status {log.status_code}"
+                    )
+                    if log.response_time_ms is not None:
+                        msg += f" · {round(log.response_time_ms)}ms"
+                    if log.agent_used:
+                        msg += f" · agent: {log.agent_used}"
+                    msg += "\n"
+            return {"messages": [AIMessage(content=msg)], "response": msg, "sources": []}
+
+        # Fallback (should not normally hit)
+        llm = get_llm_with_fallback(temperature=0.4, max_tokens=150)
+        resp = llm.invoke([
+            SystemMessage(content=f"Admin analytics assistant. Today is {_get_current_time_ist()}. "
+                                  f"User role: {role}. Context: {_history_str(state['messages'], 4)}. "
+                                  f"If user asks for stats or logs, say you couldn't fetch them."),
+            HumanMessage(content=state["messages"][-1].content),
+        ])
+        return {"messages": [AIMessage(content=resp.content)], "response": resp.content, "sources": []}
+    except Exception as e:
+        msg = f"❌ Error fetching admin analytics: {str(e)}"
+        return {"messages": [AIMessage(content=msg)], "response": msg, "sources": []}
+    finally:
+        db.close()
+
+
 # ── Routing ───────────────────────────────────────────────────────────────────
 def _route(state: AgentState) -> str:
     intent = state.get("intent", "general")
@@ -684,6 +771,7 @@ def _route(state: AgentState) -> str:
                   "leave_cancel","leave_approve","leave_list",
                   "leave_statistics","pending_approvals"}:                   return "hr_leave"
     if intent in {"it_ticket","it_asset","it_ticket_update","it_ticket_list","it_inventory"}: return "it_support"
+    if intent in {"system_overview","audit_logs"}:                             return "admin_analytics"
     return "general"
 
 
@@ -691,7 +779,6 @@ def _route(state: AgentState) -> str:
 _compiled_graph = None
 
 def _build_graph():
-    import os, sqlite3
     os.makedirs("db", exist_ok=True)
     conn = sqlite3.connect("db/graph_memory.db", check_same_thread=False)
     memory = SqliteSaver(conn)
@@ -701,14 +788,22 @@ def _build_graph():
     g.add_node("hr_rag",     hr_rag_node)
     g.add_node("hr_leave",   hr_leave_node)
     g.add_node("it_support", it_support_node)
+    g.add_node("admin_analytics", admin_analytics_node)
     g.add_node("general",    general_node)
 
     g.add_edge(START, "router")
     g.add_conditional_edges("router", _route,
-        {"hr_rag":"hr_rag","hr_leave":"hr_leave","it_support":"it_support","general":"general"})
+        {
+            "hr_rag": "hr_rag",
+            "hr_leave": "hr_leave",
+            "it_support": "it_support",
+            "admin_analytics": "admin_analytics",
+            "general": "general",
+        })
     g.add_edge("hr_rag",     END)
     g.add_edge("hr_leave",   END)
     g.add_edge("it_support", END)
+    g.add_edge("admin_analytics", END)
     g.add_edge("general",    END)
 
     compiled = g.compile(checkpointer=memory)

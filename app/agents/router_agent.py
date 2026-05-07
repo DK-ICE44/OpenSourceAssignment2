@@ -5,8 +5,11 @@ Falls back to keyword matching if LLM call fails.
 """
 import json
 import logging
+from datetime import datetime, timedelta, timezone
+
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.output_parsers import StrOutputParser
+
 from app.agents.llm_factory import get_fast_llm
 
 logger = logging.getLogger(__name__)
@@ -14,7 +17,6 @@ logger = logging.getLogger(__name__)
 # ── Date/Time Helper ────────────────────────────────────────────────────────────
 def _get_current_time_ist():
     """Get current date and time in IST format (UTC+5:30)."""
-    from datetime import datetime, timedelta, timezone
     ist_offset = timezone(timedelta(hours=5, minutes=30))
     now = datetime.now(ist_offset)
     return now.strftime("%A, %d %B %Y, %I:%M %p IST")
@@ -34,6 +36,8 @@ Classify the user query into exactly ONE of these intents:
 - leave_cancel    : cancelling a leave request
 - leave_statistics : viewing company-wide leave stats (HR/admin only)
 - pending_approvals : viewing pending approvals to action (manager/HR/admin)
+- system_overview : overall system statistics (users, tickets, assets, logs) – admin/HR/IT only
+- audit_logs      : viewing recent audit logs (admin only)
 - it_ticket       : raising or tracking IT support tickets
 - it_ticket_list  : listing/showing IT tickets (my tickets or all open for IT team)
 - it_inventory    : viewing asset inventory status (IT team/admin only)
@@ -78,6 +82,10 @@ def _keyword_fallback(message: str) -> dict:
         return {"intent": "leave_statistics", "confidence": 0.8}
     if any(w in msg for w in ["pending approvals", "show approvals", "approvals to review", "what needs my approval"]):
         return {"intent": "pending_approvals", "confidence": 0.8}
+    if any(w in msg for w in ["system stats", "system statistics", "system overview", "show system overview", "overall stats"]):
+        return {"intent": "system_overview", "confidence": 0.85}
+    if any(w in msg for w in ["audit log", "audit logs", "recent audit logs", "show audit logs"]):
+        return {"intent": "audit_logs", "confidence": 0.85}
     if any(w in msg for w in ["show all tickets", "show my tickets", "list tickets", "all open tickets", "view tickets", "open tickets"]):
         return {"intent": "it_ticket_list", "confidence": 0.8}
     if any(w in msg for w in ["inventory", "asset inventory", "stock status", "inventory status"]):

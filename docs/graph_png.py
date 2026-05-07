@@ -8,7 +8,7 @@ import os
 
 def create_graph_png():
     # Image dimensions
-    width, height = 1200, 900
+    width, height = 1200, 950
     
     # Create image with dark background
     img = Image.new('RGB', (width, height), '#0f172a')
@@ -32,6 +32,7 @@ def create_graph_png():
         'router': '#fbbf24',
         'hr': '#3b82f6',
         'it': '#22c55e',
+        'admin': '#a855f7',
         'general': '#9ca3af',
         'text': '#f1f5f9',
         'text_dark': '#1e293b',
@@ -51,7 +52,8 @@ def create_graph_png():
         'hr_leave': (500, 320),
         'it_support': (800, 320),
         'general': (1050, 320),
-        'END': (600, 500)
+        'admin_analytics': (600, 460),
+        'END': (600, 640)
     }
     
     # Node sizes
@@ -62,6 +64,7 @@ def create_graph_png():
         'hr_leave': (200, 140),
         'it_support': (180, 100),
         'general': (160, 70),
+        'admin_analytics': (240, 90),
         'END': (80, 40)
     }
     
@@ -71,10 +74,12 @@ def create_graph_png():
         ('router', 'hr_rag', 'hr_policy'),
         ('router', 'hr_leave', 'leave_*'),
         ('router', 'it_support', 'it_*'),
+        ('router', 'admin_analytics', 'system_overview | audit_logs'),
         ('router', 'general', 'default'),
         ('hr_rag', 'END', ''),
         ('hr_leave', 'END', ''),
         ('it_support', 'END', ''),
+        ('admin_analytics', 'END', ''),
         ('general', 'END', '')
     ]
     
@@ -133,6 +138,7 @@ def create_graph_png():
         ('hr_rag', 'hr_rag\nHR Policy Q&A\n(RAG)', colors['hr'], colors['text']),
         ('hr_leave', 'hr_leave\nLeave Management', colors['hr'], colors['text']),
         ('it_support', 'it_support\nIT Support', colors['it'], colors['text']),
+        ('admin_analytics', 'admin_analytics\nSystem Stats &\nAudit Logs', colors['admin'], colors['text']),
         ('general', 'general\nFallback', colors['general'], colors['text']),
         ('END', 'END', colors['start_end'], colors['text'])
     ]
@@ -156,14 +162,15 @@ def create_graph_png():
             draw.text((x, fy), line, fill=text_color, font=f, anchor='mm')
     
     # Legend
-    legend_y = 600
+    legend_y = 720
     draw.text((50, legend_y), "Domain Coloring:", fill=colors['text'], font=font_header)
     
     legend_items = [
         (100, legend_y + 35, colors['router'], "Router (Intent Classification)"),
         (100, legend_y + 65, colors['hr'], "HR Domain (Leave & Policy)"),
         (100, legend_y + 95, colors['it'], "IT Domain (Support & Assets)"),
-        (100, legend_y + 125, colors['general'], "General (Fallback)"),
+        (100, legend_y + 125, colors['admin'], "Admin Analytics (Stats & Logs)"),
+        (100, legend_y + 155, colors['general'], "General (Fallback)"),
     ]
     
     for lx, ly, color, label in legend_items:
@@ -172,7 +179,7 @@ def create_graph_png():
     
     # Intent routing table
     table_x = 650
-    table_y = 600
+    table_y = 720
     
     draw.text((table_x, table_y), "Intent Routing:", fill=colors['text'], font=font_header)
     
@@ -181,6 +188,7 @@ def create_graph_png():
         ("leave_balance, leave_apply", "→ hr_leave"),
         ("leave_approve, leave_status", "→ hr_leave"),
         ("it_ticket, it_asset", "→ it_support"),
+        ("system_overview, audit_logs", "→ admin_analytics"),
         ("general (default)", "→ general"),
     ]
     
@@ -192,7 +200,7 @@ def create_graph_png():
     # Save
     output_path = 'docs/langgraph_structure.png'
     img.save(output_path, 'PNG')
-    print(f"✅ PNG saved to: {output_path}")
+    print(f"PNG saved to: {output_path}")
     
     return output_path
 
