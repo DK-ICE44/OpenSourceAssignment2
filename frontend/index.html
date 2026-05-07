@@ -541,7 +541,7 @@ async function pApprovals(){
     ${d.length===0?'<p class="text-xs text-gray-400 text-center py-6">No pending approvals</p>':
       d.map(r=>`<div class="mb-3 p-3 bg-gray-50 rounded-xl border border-gray-100">
         <div class="text-sm font-medium text-gray-800">${r.employee}</div>
-        <div class="text-xs text-gray-500 mt-0.5 capitalize">${r.leave_type} · ${r.num_days} day(s)</div>
+        <div class="text-xs text-gray-500 mt-0.5 capitalize">${r.leave_type} · ${r.num_days} ${r.num_days===1?'day':'days'}</div>
         <div class="text-xs text-gray-400">${r.start_date} → ${r.end_date}</div>
         ${r.reason?`<div class="text-xs text-gray-400 italic mt-0.5">"${r.reason}"</div>`:''}
         <div class="flex gap-2 mt-2">

@@ -232,7 +232,11 @@ def get_pending_approvals(approver_id: int, approver_role: str, db: Session) -> 
                 "num_days": leave.num_days,
                 "reason": leave.reason or "N/A"
             })
-        elif approver_role == "manager" and employee.manager_id == approver_id:
+        elif (
+            approver_role == "manager"
+            and employee.manager_id == approver_id
+            and employee.role == RoleEnum.employee
+        ):
             approvals.append({
                 "type": "leave",
                 "request_id": leave.request_id,

@@ -156,8 +156,13 @@ def pending_approvals(
             LeaveRequest.status == LeaveStatusEnum.pending
         ).all()
     else:
-        # Managers see only their direct reports' pending leaves
-        reports = db.query(User).filter(User.manager_id == current_user.id).all()
+        # Managers see only their direct reports' pending leaves (employees only).
+        # If a direct report is an elevated role (manager/hr_team/it_team/admin),
+        # route their requests to HR/Admin approvals instead.
+        reports = db.query(User).filter(
+            User.manager_id == current_user.id,
+            User.role == RoleEnum.employee,
+        ).all()
         report_ids = [r.id for r in reports]
         pending = db.query(LeaveRequest).filter(
             LeaveRequest.employee_id.in_(report_ids),
@@ -187,6 +192,20 @@ async def approve_leave_endpoint(
     """Manager approves or rejects a leave request."""
     if current_user.role not in [RoleEnum.manager, RoleEnum.hr_team, RoleEnum.admin]:
         raise HTTPException(403, "Only managers can approve leave")
+
+    # Route approvals: only HR/Admin can approve elevated users' leave.
+    leave_obj = db.query(LeaveRequest).filter(
+        LeaveRequest.request_id == request.request_id
+    ).first()
+    if not leave_obj:
+        raise HTTPException(404, "Leave request not found")
+    requester = db.query(User).get(leave_obj.employee_id)
+    if (
+        requester
+        and requester.role in [RoleEnum.manager, RoleEnum.hr_team, RoleEnum.it_team, RoleEnum.admin]
+        and current_user.role not in [RoleEnum.hr_team, RoleEnum.admin]
+    ):
+        raise HTTPException(403, "Only HR/Admin can approve this user's leave")
 
     result = approve_leave(
         request_id=request.request_id,

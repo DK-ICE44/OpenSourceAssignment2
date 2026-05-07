@@ -29,7 +29,7 @@ from app.agents.email_agent import (
 )
 from app.config import get_settings
 from app.database import SessionLocal
-from app.models import AssetRequest, AssetStatusEnum, User, LeaveRequest, ITTicket, AuditLog, AssetRequest as AssetReqModel, TicketStatusEnum
+from app.models import AssetRequest, AssetStatusEnum, User, LeaveRequest, ITTicket, AuditLog, AssetRequest as AssetReqModel, TicketStatusEnum, RoleEnum
 from app.tools.leave_tools import (
     apply_leave,
     get_my_leave_requests,
@@ -579,6 +579,18 @@ Which request is the user referring to? Reply with ONLY the 0-based index (0 for
             
             db = SessionLocal()
             try:
+                # Route elevated users' leave to HR/Admin only.
+                # Managers should not approve leaves submitted by manager/hr_team/it_team/admin accounts.
+                leave_obj = db.query(LeaveRequest).filter(LeaveRequest.request_id == request_id).first()
+                employee = db.query(User).get(leave_obj.employee_id) if leave_obj else None
+                if (
+                    employee
+                    and employee.role in [RoleEnum.manager, RoleEnum.hr_team, RoleEnum.it_team, RoleEnum.admin]
+                    and state.get("role", "employee") not in ["hr_team", "admin"]
+                ):
+                    msg = "🔒 Only HR/Admin can approve leaves submitted by this user."
+                    return {"messages": [AIMessage(content=msg)], "response": msg, "sources": []}
+
                 result = approve_leave(
                     request_id=request_id,
                     approver_id=state["user_id"],
@@ -589,9 +601,8 @@ Which request is the user referring to? Reply with ONLY the 0-based index (0 for
 
                 # Notify employee (chat-based approvals were previously missing email send)
                 try:
-                    leave = db.query(LeaveRequest).filter(LeaveRequest.request_id == request_id).first()
                     approver = db.query(User).get(state["user_id"])
-                    employee = db.query(User).get(leave.employee_id) if leave else None
+                    employee = db.query(User).get(leave_obj.employee_id) if leave_obj else None
 
                     if employee and employee.email and approver and approver.full_name:
                         status_word = "approved" if action == "approve" else "rejected"
