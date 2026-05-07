@@ -553,9 +553,8 @@ async function pApprovals(){
 }
 
 async function doApprove(rid,action){
-  const notes=action==='reject'?prompt('Reason for rejection (optional):')||'':'';
   try{
-    const d=await api('POST','/hr/leave/approve',{request_id:rid,action,notes});
+    const d=await api('POST','/hr/leave/approve',{request_id:rid,action,notes:''});
     aiMsg(`Leave **${rid}** has been **${d.status}**.`,'leave_approve');
     pApprovals();
   }catch(e){aiMsg(`Error: ${e.message}`,'general');}

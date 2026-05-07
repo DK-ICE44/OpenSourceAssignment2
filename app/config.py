@@ -21,6 +21,8 @@ class Settings(BaseSettings):
 
     # Power Automate
     power_automate_email_webhook: str = ""
+    power_automate_verify_ssl: bool = True
+    approval_notification_email: str = ""
 
     class Config:
         env_file = ".env"

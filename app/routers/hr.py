@@ -3,6 +3,7 @@ from sqlalchemy.orm import Session
 from datetime import date
 
 from app.database import get_db
+from app.config import get_settings
 from app.models import User, LeaveRequest, RoleEnum
 from app.middleware.auth import get_current_user
 from app.middleware.rbac import require_manager_or_above
@@ -15,6 +16,7 @@ from app.schemas.hr import (PolicyQuestionRequest, PolicyQuestionResponse,
                               LeaveApplyRequest, LeaveApprovalRequest, ChatRequest)
 
 router = APIRouter(prefix="/hr", tags=["HR"])
+settings = get_settings()
 
 
 @router.post("/policy/ask", response_model=PolicyQuestionResponse)
@@ -72,7 +74,7 @@ async def apply_leave_endpoint(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    """Apply for leave. Requires > 3 days = human approval via email."""
+    """Apply for leave. All requests require human approval."""
     result = apply_leave(
         employee_id=current_user.id,
         leave_type=request.leave_type.value,
@@ -82,21 +84,19 @@ async def apply_leave_endpoint(
         db=db
     )
 
-    # Send email to manager if leave requires approval (> 3 days or privilege leave)
-    needs_approval = result["num_days"] > 3 or request.leave_type.value == "privilege"
-    if needs_approval and current_user.manager_id:
-        manager = db.query(User).filter(User.id == current_user.manager_id).first()
-        if manager:
-            subject, body = build_leave_approval_email(
-                employee_name=current_user.full_name,
-                manager_name=manager.full_name,
-                leave_type=request.leave_type.value,
-                start=request.start_date,
-                end=request.end_date,
-                days=result["num_days"],
-                request_id=result["request_id"]
-            )
-            await send_email(manager.email, subject, body, "leave_approval")
+    # Every leave request needs approval, so always notify the configured inbox.
+    needs_approval = True
+    approval_recipient = settings.approval_notification_email or "approvals@local"
+    subject, body = build_leave_approval_email(
+        employee_name=current_user.full_name,
+        manager_name="Approver",
+        leave_type=request.leave_type.value,
+        start=request.start_date,
+        end=request.end_date,
+        days=result["num_days"],
+        request_id=result["request_id"]
+    )
+    await send_email(approval_recipient, subject, body, "leave_approval")
 
     return {
         **result,
@@ -207,11 +207,13 @@ async def approve_leave_endpoint(
             await send_email(
                 to=employee.email,
                 subject=f"Your Leave Request {request.request_id} has been {status_word}",
-                body=f"Hi {employee.full_name},\n\nYour leave request "
-                     f"({request.request_id}) has been {status_word} by "
-                     f"{current_user.full_name}.\n\nNotes: {request.notes or 'None'}\n\n"
-                     f"Regards,\nHR Copilot",
-                email_type="leave_decision"
+                body=(
+                    f"Hi {employee.full_name},\n\n"
+                    f"Your leave request ({request.request_id}) has been {status_word} by "
+                    f"{current_user.full_name}.\n\n"
+                    f"Regards,\nHR Copilot"
+                ),
+                email_type="leave_decision",
             )
 
     return result

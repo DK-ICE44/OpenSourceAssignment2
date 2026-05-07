@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+from app.config import get_settings
 from app.models import User, ITTicket, AssetRequest, TicketStatusEnum, RoleEnum, AssetStatusEnum
 from app.middleware.auth import get_current_user
 from app.agents.email_agent import send_email
@@ -10,6 +11,7 @@ from app.schemas.it import TicketCreateRequest, TicketUpdateRequest, AssetReques
 import uuid
 
 router = APIRouter(prefix="/it", tags=["IT"])
+settings = get_settings()
 
 
 @router.post("/tickets/create")
@@ -147,20 +149,18 @@ async def request_asset(
     db.add(asset)
     db.commit()
 
-    # Notify manager
-    if current_user.manager_id:
-        manager = db.query(User).get(current_user.manager_id)
-        if manager:
-            await send_email(
-                to=manager.email,
-                subject=f"[Asset Request] {current_user.full_name} requesting {request.asset_type}",
-                body=f"Hi {manager.full_name},\n\n"
-                     f"{current_user.full_name} has requested: {request.asset_type}\n"
-                     f"Justification: {request.justification}\n"
-                     f"Request ID: {req_id}\n\n"
-                     f"Please approve via the IT system.",
-                email_type="asset_approval"
-            )
+    # Notify the configured approval inbox for manager-stage approval.
+    approval_recipient = settings.approval_notification_email or "approvals@local"
+    await send_email(
+        to=approval_recipient,
+        subject=f"[Asset Request] {current_user.full_name} requesting {request.asset_type}",
+        body=f"Hi Approver,\n\n"
+             f"{current_user.full_name} has requested: {request.asset_type}\n"
+             f"Justification: {request.justification}\n"
+             f"Request ID: {req_id}\n\n"
+             f"Please approve via the IT system.",
+        email_type="asset_approval"
+    )
 
     return {
         "request_id": req_id,
@@ -240,22 +240,21 @@ async def approve_asset(
             asset.manager_approved_by = current_user.id
             db.commit()
 
-            # Notify IT team — find any IT team member
-            it_member = db.query(User).filter(
-                User.role == RoleEnum.it_team
-            ).first()
-            if it_member:
-                await send_email(
-                    to=it_member.email,
-                    subject=f"[IT Action Required] Asset Request {request_id}",
-                    body=f"Hi {it_member.full_name},\n\n"
-                         f"Asset request {request_id} has been approved by manager "
-                         f"{current_user.full_name} and now requires IT approval.\n\n"
-                         f"Asset: {asset.asset_type}\n"
-                         f"Requester: {db.query(User).get(asset.requester_id).full_name}\n\n"
-                         f"Please review via POST /it/assets/approve",
-                    email_type="asset_it_approval"
-                )
+            # Notify the same configured approval inbox for IT-stage approval.
+            approval_recipient = settings.approval_notification_email or "approvals@local"
+            requester = db.query(User).get(asset.requester_id)
+            requester_name = requester.full_name if requester else "Unknown"
+            await send_email(
+                to=approval_recipient,
+                subject=f"[IT Action Required] Asset Request {request_id}",
+                body=f"Hi Approver,\n\n"
+                     f"Asset request {request_id} has been approved by manager "
+                     f"{current_user.full_name} and now requires IT approval.\n\n"
+                     f"Asset: {asset.asset_type}\n"
+                     f"Requester: {requester_name}\n\n"
+                     f"Please review via POST /it/assets/approve",
+                email_type="asset_it_approval"
+            )
             return {
                 "request_id": request_id,
                 "status": "pending_it",

@@ -23,8 +23,13 @@ from langchain_core.messages import HumanMessage, AIMessage, SystemMessage, Base
 from app.agents.router_agent import classify_intent
 from app.agents.rag_agent import answer_policy_question
 from app.agents.llm_factory import get_llm_with_fallback
+from app.agents.email_agent import (
+    send_email_sync,
+    build_leave_approval_email,
+)
+from app.config import get_settings
 from app.database import SessionLocal
-from app.models import AssetRequest, AssetStatusEnum, User, LeaveRequest, ITTicket, AuditLog, AssetRequest as AssetReqModel
+from app.models import AssetRequest, AssetStatusEnum, User, LeaveRequest, ITTicket, AuditLog, AssetRequest as AssetReqModel, TicketStatusEnum
 from app.tools.leave_tools import (
     apply_leave,
     get_my_leave_requests,
@@ -41,6 +46,7 @@ from app.tools.ticket_tools import (
 )
 
 logger = logging.getLogger(__name__)
+settings = get_settings()
 
 # ── Date/Time Helper ────────────────────────────────────────────────────────────
 def _get_current_time_ist():
@@ -216,6 +222,33 @@ def _run_leave_form(state: AgentState) -> dict:
             db = SessionLocal()
             try:
                 r = apply_leave(state["user_id"], leave_type, start_date, end_date, reason, db)
+
+                # Trigger approval email for any leave created via chat
+                approval_recipient = settings.approval_notification_email or "approvals@local"
+                try:
+                    employee = db.query(User).get(state["user_id"])
+                    employee_name = employee.full_name if employee else "Employee"
+                except Exception:
+                    employee_name = "Employee"
+                subject, body = build_leave_approval_email(
+                    employee_name=employee_name,
+                    manager_name="Approver",
+                    leave_type=leave_type,
+                    start=start_date,
+                    end=end_date,
+                    days=r["num_days"],
+                    request_id=r["request_id"],
+                )
+                try:
+                    send_email_sync(
+                        to=approval_recipient,
+                        subject=subject,
+                        body=body,
+                        email_type="leave_approval",
+                    )
+                except Exception as e:  # don't break chat if email fails
+                    logger.error("Failed to send leave approval email from chat: %s", e)
+
                 msg = (
                     f"✅ **Leave request submitted!**\n\n"
                     f"| Field | Value |\n|---|---|\n"
@@ -266,6 +299,26 @@ def _run_ticket_form(state: AgentState) -> dict:
             try:
                 r = create_ticket(state["user_id"], issue_type, description, db)
                 if r.get("ticket_created"):
+                    # Email confirmation to requester (same as REST endpoint)
+                    try:
+                        requester = db.query(User).get(state["user_id"])
+                        if requester and requester.email:
+                            send_email_sync(
+                                to=requester.email,
+                                subject=f"IT Ticket Created: {r['ticket_id']}",
+                                body=(
+                                    f"Hi {requester.full_name},\n\n"
+                                    f"Your IT ticket has been created.\n\n"
+                                    f"Ticket ID: {r['ticket_id']}\n"
+                                    f"Issue: {issue_type}\n"
+                                    f"Priority: {r['priority']}\n\n"
+                                    f"Our IT team will be in touch shortly.\n\nIT Support Team"
+                                ),
+                                email_type="ticket_created",
+                            )
+                    except Exception as e:
+                        logger.error("Failed to send IT ticket email from chat: %s", e)
+
                     msg = (
                         f"✅ **IT Ticket created!**\n\n"
                         f"| Field | Value |\n|---|---|\n"
@@ -321,6 +374,30 @@ def _run_asset_form(state: AgentState) -> dict:
                 )
                 db.add(asset)
                 db.commit()
+
+                # Notify approval inbox for manager-stage approval (chat flow)
+                approval_recipient = settings.approval_notification_email or "approvals@local"
+                try:
+                    requester = db.query(User).get(state["user_id"])
+                    requester_name = requester.full_name if requester else "Employee"
+                except Exception:
+                    requester_name = "Employee"
+                try:
+                    send_email_sync(
+                        to=approval_recipient,
+                        subject=f"[Asset Request] {requester_name} requesting {asset_type}",
+                        body=(
+                            f"Hi Approver,\n\n"
+                            f"{requester_name} has requested: {asset_type}\n"
+                            f"Justification: {justification}\n"
+                            f"Request ID: {req_id}\n\n"
+                            f"Please approve via the IT system."
+                        ),
+                        email_type="asset_approval",
+                    )
+                except Exception as e:
+                    logger.error("Failed to send asset approval email from chat: %s", e)
+
                 msg = (
                     f"✅ **Asset request submitted!**\n\n"
                     f"| Field | Value |\n|---|---|\n"
@@ -509,6 +586,29 @@ Which request is the user referring to? Reply with ONLY the 0-based index (0 for
                     notes="",
                     db=db
                 )
+
+                # Notify employee (chat-based approvals were previously missing email send)
+                try:
+                    leave = db.query(LeaveRequest).filter(LeaveRequest.request_id == request_id).first()
+                    approver = db.query(User).get(state["user_id"])
+                    employee = db.query(User).get(leave.employee_id) if leave else None
+
+                    if employee and employee.email and approver and approver.full_name:
+                        status_word = "approved" if action == "approve" else "rejected"
+                        send_email_sync(
+                            to=employee.email,
+                            subject=f"Your Leave Request {request_id} has been {status_word}",
+                            body=(
+                                f"Hi {employee.full_name},\n\n"
+                                f"Your leave request ({request_id}) has been {status_word} by "
+                                f"{approver.full_name}.\n\n"
+                                f"Regards,\nHR Copilot"
+                            ),
+                            email_type="leave_decision",
+                        )
+                except Exception as e:
+                    logger.error("Failed to send leave decision email from chat: %s", e)
+
                 status_word = "approved" if action == "approve" else "rejected"
                 msg = f"✅ **Leave request {request_id} has been {status_word}!**\n\nThe employee will be notified of your decision."
                 return {"messages": [AIMessage(content=msg)], "response": msg, "sources": []}
@@ -610,6 +710,129 @@ def it_support_node(state: AgentState) -> dict:
             return {"messages": [AIMessage(content=msg)], "response": msg, "sources": []}
         except Exception as e:
             msg = f"❌ Error fetching tickets: {str(e)}"
+            return {"messages": [AIMessage(content=msg)], "response": msg, "sources": []}
+        finally:
+            db.close()
+
+    if intent == "it_ticket_update":
+        # Resolve or update an IT ticket based on chat, similar to leave_approve flow.
+        msg_text = state["messages"][-1].content.lower()
+        ticket_id = None
+
+        # Try 1: direct ticket id like TKTXXXX
+        match = re.search(r'(tkt[a-z0-9]{8})', msg_text)
+        if match:
+            ticket_id = match.group(1).upper()
+        else:
+            # Try 2: infer from recent messages (list of tickets)
+            available_ids = []
+            for prev_msg in reversed(state["messages"][-6:]):
+                if hasattr(prev_msg, "content"):
+                    ids_found = re.findall(r'(TKT[A-Z0-9]{8})', prev_msg.content)
+                    if ids_found:
+                        available_ids = ids_found
+                        break
+
+            if available_ids:
+                llm = get_llm_with_fallback(temperature=0.1, max_tokens=50)
+                user_msg = state["messages"][-1].content
+                prompt = f"""Available tickets: {available_ids}
+User said: "{user_msg}"
+Which ticket is the user referring to? Reply with ONLY the 0-based index (0 for first, 1 for second, -1 for last, -2 for second to last, etc.) or "unknown" if unclear."""
+                try:
+                    llm_response = llm.invoke([SystemMessage(content=prompt)]).content.strip()
+                    idx_match = re.search(r"-?\d+", llm_response)
+                    if idx_match:
+                        idx = int(idx_match.group())
+                        if 0 <= idx < len(available_ids):
+                            ticket_id = available_ids[idx]
+                        elif idx < 0 and abs(idx) <= len(available_ids):
+                            ticket_id = available_ids[idx]
+                except Exception:
+                    pass
+
+        if ticket_id:
+            # Determine status: default to resolved when user says "resolved"/"close"
+            if any(w in msg_text for w in ["resolve", "resolved", "close", "closed", "fix", "fixed"]):
+                new_status = TicketStatusEnum.resolved
+            elif "in progress" in msg_text:
+                new_status = TicketStatusEnum.in_progress
+            else:
+                new_status = TicketStatusEnum.resolved
+
+            # Extract a simple notes string after "because", "notes", or "reason" if present (optional).
+            notes_match = re.search(r"(because|note[s]?:|reason[:]?)(.+)$", state["messages"][-1].content, re.IGNORECASE)
+            resolution_notes = notes_match.group(2).strip() if notes_match else ""
+
+            db = SessionLocal()
+            try:
+                ticket = db.query(ITTicket).filter(ITTicket.ticket_id == ticket_id).first()
+                if not ticket:
+                    msg = f"❌ I couldn't find ticket **{ticket_id}**. Please check the ID."
+                    return {"messages": [AIMessage(content=msg)], "response": msg, "sources": []}
+
+                # Only IT team / admin should update via chat
+                role = state.get("role", "employee")
+                if role not in ["it_team", "admin"]:
+                    msg = "🔒 You need to be IT Team or Admin to update ticket statuses."
+                    return {"messages": [AIMessage(content=msg)], "response": msg, "sources": []}
+
+                ticket.status = new_status
+                ticket.resolution_notes = resolution_notes
+                # We don't know the exact FastAPI user object here, but user_id is enough for assigned_to
+                ticket.assigned_to = state.get("user_id")
+                db.commit()
+
+                # If resolved, mirror /it/tickets/update email notification
+                if new_status == TicketStatusEnum.resolved:
+                    try:
+                        requester = db.query(User).get(ticket.requester_id)
+                        if requester and requester.email:
+                            body = (
+                                f"Hi {requester.full_name},\n\n"
+                                f"Your IT ticket {ticket.ticket_id} has been resolved.\n\n"
+                                f"Resolution: {resolution_notes or 'Issue resolved.'}\n\n"
+                                f"IT Support Team"
+                            )
+                            send_email_sync(
+                                to=requester.email,
+                                subject=f"IT Ticket {ticket.ticket_id} Resolved",
+                                body=body,
+                                email_type="ticket_resolved",
+                            )
+                    except Exception as e:
+                        logger.error("Failed to send ticket resolved email from chat: %s", e)
+
+                status_word = new_status.value.replace("_", " ").title()
+                msg = (
+                    f"✅ **Ticket {ticket_id} updated to {status_word}.**\n\n"
+                    f"Resolution notes: {resolution_notes or 'Issue resolved.'}"
+                )
+                return {"messages": [AIMessage(content=msg)], "response": msg, "sources": []}
+            except Exception as e:
+                msg = f"❌ Error updating ticket: {str(e)}"
+                return {"messages": [AIMessage(content=msg)], "response": msg, "sources": []}
+            finally:
+                db.close()
+
+        # Couldn't identify ticket; show guidance based on open tickets
+        db = SessionLocal()
+        try:
+            role = state.get("role", "employee")
+            if role in ["it_team", "admin"]:
+                data = get_all_open_tickets(db)
+                if data["total"] == 0:
+                    msg = "✅ There are no open tickets to update."
+                else:
+                    msg = "**🎫 Open IT Tickets — which one should I update?**\n\n"
+                    for i, t in enumerate(data["tickets"][:5], 1):
+                        msg += (
+                            f"{i}. **{t['ticket_id']}** - {t['issue_type']} "
+                            f"(Status: {t['status'].title()}, Priority: {t['priority'].title()})\n"
+                        )
+                    msg += "\n💡 Say something like 'resolve the first one' or 'mark TKTXXXX resolved'."
+            else:
+                msg = "I couldn't tell which ticket to update. Please specify the ticket ID, like 'resolve ticket TKTXXXX'."
             return {"messages": [AIMessage(content=msg)], "response": msg, "sources": []}
         finally:
             db.close()
