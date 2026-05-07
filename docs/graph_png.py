@@ -78,6 +78,26 @@ def create_graph_png():
         ('general', 'END', '')
     ]
     
+    def draw_dotted_line(x1, y1, x2, y2, color, width=2, dash_len=5, gap_len=3):
+        """Draw a dotted/dashed line between two points"""
+        dx = x2 - x1
+        dy = y2 - y1
+        dist = ((dx ** 2) + (dy ** 2)) ** 0.5
+        if dist == 0:
+            return
+        dx, dy = dx / dist, dy / dist
+        
+        x, y = x1, y1
+        segment_len = dash_len + gap_len
+        num_segments = int(dist / segment_len)
+        
+        for i in range(num_segments):
+            start_x = x1 + dx * (i * segment_len)
+            start_y = y1 + dy * (i * segment_len)
+            end_x = x1 + dx * (i * segment_len + dash_len)
+            end_y = y1 + dy * (i * segment_len + dash_len)
+            draw.line([(start_x, start_y), (end_x, end_y)], fill=color, width=width)
+    
     for start, end, label in edges:
         x1, y1 = nodes[start]
         x2, y2 = nodes[end]
@@ -86,13 +106,18 @@ def create_graph_png():
         w1, h1 = node_sizes[start]
         w2, h2 = node_sizes[end]
         
-        # Simple line drawing
-        draw.line([(x1, y1 + h1//2), (x2, y2 - h2//2)], 
-                  fill=colors['arrow'], width=2)
+        start_y = y1 + h1//2
+        end_y = y2 - h2//2
+        
+        # Dotted lines for conditional edges from router
+        if start == 'router':
+            draw_dotted_line(x1, start_y, x2, end_y, colors['arrow'], width=2)
+        else:
+            draw.line([(x1, start_y), (x2, end_y)], fill=colors['arrow'], width=2)
         
         # Arrow head
         if y2 > y1:
-            draw.polygon([(x2-5, y2-h2//2-10), (x2+5, y2-h2//2-10), (x2, y2-h2//2)], 
+            draw.polygon([(x2-5, end_y-10), (x2+5, end_y-10), (x2, end_y)], 
                         fill=colors['arrow'])
         
         # Label
@@ -104,11 +129,11 @@ def create_graph_png():
     # Draw nodes
     node_configs = [
         ('START', 'START', colors['start_end'], colors['text']),
-        ('router', '🔀 router_node\nIntent Router', colors['router'], colors['text_dark']),
-        ('hr_rag', '📚 hr_rag\nHR Policy Q&A\n(RAG)', colors['hr'], colors['text']),
-        ('hr_leave', '🏖️ hr_leave\nLeave Management\n• Balance\n• Apply\n• Approve\n• Status', colors['hr'], colors['text']),
-        ('it_support', '🎧 it_support\nIT Support\n• Tickets\n• Assets', colors['it'], colors['text']),
-        ('general', '💬 general\nFallback', colors['general'], colors['text']),
+        ('router', 'router_node\nIntent Router', colors['router'], colors['text_dark']),
+        ('hr_rag', 'hr_rag\nHR Policy Q&A\n(RAG)', colors['hr'], colors['text']),
+        ('hr_leave', 'hr_leave\nLeave Management', colors['hr'], colors['text']),
+        ('it_support', 'it_support\nIT Support', colors['it'], colors['text']),
+        ('general', 'general\nFallback', colors['general'], colors['text']),
         ('END', 'END', colors['start_end'], colors['text'])
     ]
     
