@@ -130,20 +130,28 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 Create `.env` in repo root and configure (at minimum):
 
 ```env
+# LLM Keys (free tier)
+GEMINI_API_KEY=
+GROQ_API_KEY=
+
+# JWT
+SECRET_KEY=your-super-secret-jwt-key-change-this
+ALGORITHM=HS256
+ACCESS_TOKEN_EXPIRE_MINUTES=480
+
+# Power Automate
+POWER_AUTOMATE_VERIFY_SSL=false
+POWER_AUTOMATE_EMAIL_WEBHOOK=
+
+# App
+APP_NAME=HR-IT Copilot
+DEBUG=true
 DATABASE_URL=sqlite:///./db/copilot.db
-JWT_SECRET_KEY=change_me
-JWT_ALGORITHM=HS256
-JWT_EXP_MINUTES=1440
 
-GOOGLE_API_KEY=...
-GROQ_API_KEY=...
 
-POWER_AUTOMATE_WEBHOOK_URL=...
-
-# Optional tracing
-LANGSMITH_TRACING=false
-LANGSMITH_API_KEY=
-LANGSMITH_PROJECT=employee-copilot
+LANGCHAIN_TRACING_V2=true
+LANGCHAIN_API_KEY=
+LANGCHAIN_PROJECT=hr-it-copilot 
 ```
 
 ---
@@ -678,7 +686,7 @@ If the error mentions `chroma-hnswlib` and `Microsoft Visual C++ 14.0 or greater
   - Handles admin stats and audit requests.
 - `general_node(state)`
   - Non-domain fallback conversation.
-- `_route(state)`
+- `_route(...)`
   - Intent -> node mapping.
 - `_build_graph()`
   - Graph assembly + checkpoint config.
@@ -746,17 +754,6 @@ If the error mentions `chroma-hnswlib` and `Microsoft Visual C++ 14.0 or greater
 
 ---
 
-<a id="file-docs-generate-langgraph-structure-png-py"></a>
-## `docs/generate_langgraph_structure_png.py`
-
-**Role:** Updated/alternative architecture image generator.
-
-**Functions**
-- `_load_font(size)`
-- `main()`
-  - Draws and saves `docs/langgraph_structure_updated.png`.
-
----
 
 ## 6) Data and State Locations
 
@@ -809,7 +806,7 @@ uvicorn app.main:app --reload
 | HR | Leave lifecycle automation | apply, approve/reject, cancel, balances, pending approvals |
 | HR AI | Policy Q&A with retrieval | handbook chunks + LLM answer with sources |
 | IT | Ticketing workflow | create, dedupe, outage-aware behavior, update status |
-| IT Assets | Multi-step approvals | manager stage then IT stage |
+| IT Assets | Multi-step approvals | manager stage then IT stage - currently can only apply|
 | Conversation | Unified agent endpoint | intent router + domain nodes via LangGraph |
 | Observability | Request audit logs | latency/status/user/tool hints stored in DB |
 | Integrations | Email notifications | Power Automate webhook |
