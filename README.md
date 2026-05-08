@@ -259,8 +259,8 @@ If the error mentions `chroma-hnswlib` and `Microsoft Visual C++ 14.0 or greater
 | [`app/agents/graph.py`](#file-app-agents-graph-py) | Multi-node LangGraph orchestration and conversation state |
 | [`app/mcp_server.py`](#file-app-mcp-server-py) | FastMCP tool server exposing HR/IT operations |
 | [`app/seed.py`](#file-app-seed-py) | Initial sample data bootstrapping script |
-| [`docs/graph_png.py`](#file-docs-graph-png-py) | Architecture image generation script (legacy variant) |
-| [`docs/generate_langgraph_structure_png.py`](#file-docs-generate-langgraph-structure-png-py) | Updated architecture image generation script |
+| [`docs/graph_png.py`](#file-docs-graph-png-py) | Architecture image generation script |
+
 
 <a id="file-app-main-py"></a>
 ## `app/main.py`
