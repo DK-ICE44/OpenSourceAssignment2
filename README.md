@@ -102,7 +102,7 @@ Note: On some Windows machines, `chroma-hnswlib` may need local compilation. If 
 
 ```powershell
 # 1) Clone
-git clone <your-repo-url>
+git clone https://github.com/DK-ICE44/OpenSourceAssignment2.git
 cd OpenSourceAssignment2
 
 # 2) Create + activate virtual environment with Python 3.12.10
@@ -196,8 +196,6 @@ python -m app.rag.ingest
 # Reseed sample data
 python -m app.seed
 
-# Run tests
-pytest tests/
 ```
 
 ---
